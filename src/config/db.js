@@ -1,11 +1,28 @@
 const https = require('https');
+const { Pool } = require('pg');
 require('dotenv').config();
 
-// Cloud project reference and token resolution via environment variables
-const DEFAULT_REF = 'pcotzutymyjsthxvigsz';
+// Primary: Direct PostgreSQL connection string (never expires)
+const DATABASE_URL = process.env.DATABASE_URL || '';
 
+// Fallback: Supabase Management API (requires SUPABASE_ACCESS_TOKEN)
+const DEFAULT_REF = 'pcotzutymyjsthxvigsz';
 const SUPABASE_PROJECT_REF = process.env.SUPABASE_PROJECT_REF || DEFAULT_REF;
 const SUPABASE_ACCESS_TOKEN = process.env.SUPABASE_ACCESS_TOKEN || '';
+
+let pgPool = null;
+if (DATABASE_URL) {
+  pgPool = new Pool({
+    connectionString: DATABASE_URL,
+    ssl: { rejectUnauthorized: false },
+    max: 10,
+    idleTimeoutMillis: 30000,
+    connectionTimeoutMillis: 15000
+  });
+  pgPool.on('error', (err) => {
+    console.error('[DB Pool Error]', err.message);
+  });
+}
 
 // High performance keep-alive agent for low latency
 const agent = new https.Agent({
@@ -173,10 +190,22 @@ async function query(sql, params) {
     }
   }
 
-  const result = await executeSqlOnSupabase(transformed);
-  const rows = Array.isArray(result) ? result : [];
+  let rows = [];
+  let rowCount = 0;
+
+  if (pgPool) {
+    const pgRes = await pgPool.query(transformed);
+    const finalRes = Array.isArray(pgRes) ? pgRes[pgRes.length - 1] : pgRes;
+    rows = finalRes && Array.isArray(finalRes.rows) ? finalRes.rows : [];
+    rowCount = finalRes && typeof finalRes.rowCount === 'number' ? finalRes.rowCount : rows.length;
+  } else {
+    const result = await executeSqlOnSupabase(transformed);
+    rows = Array.isArray(result) ? result : [];
+    rowCount = rows.length;
+  }
+
   const insertId = isInsert && rows.length > 0 && rows[0].id ? rows[0].id : 0;
-  const affectedRows = rows.length;
+  const affectedRows = rowCount;
 
   // Ensure full mysql2 compatibility: attach insertId and affectedRows to rows object
   rows.insertId = insertId;
@@ -211,7 +240,8 @@ async function getPool() {
 }
 
 async function initDatabase() {
-  console.log('[DB] Connecting to Supabase Cloud Database (Project: ' + SUPABASE_PROJECT_REF + ')...');
+  const mode = pgPool ? 'Direct PostgreSQL Pool (DATABASE_URL)' : `Supabase Management API (Project: ${SUPABASE_PROJECT_REF})`;
+  console.log(`[DB] Connecting via ${mode}...`);
   const [test] = await query('SELECT 1 as connected');
   if (test && test.length > 0) {
     console.log('[DB] Successfully connected to Supabase Cloud Database!');
