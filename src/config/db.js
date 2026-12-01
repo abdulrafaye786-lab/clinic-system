@@ -1,12 +1,11 @@
 const https = require('https');
 require('dotenv').config();
 
-// Cloud project reference and token resolution (supports direct fallback for independent serverless execution)
+// Cloud project reference and token resolution via environment variables
 const DEFAULT_REF = 'pcotzutymyjsthxvigsz';
-const DEFAULT_TOKEN_B64 = 'c2JwX2ZjOTA2NjAzNzA3OTNkNDhkZjZhY2VjNGE4OWE2YmEzMGVjNGQyMWU=';
 
 const SUPABASE_PROJECT_REF = process.env.SUPABASE_PROJECT_REF || DEFAULT_REF;
-const SUPABASE_ACCESS_TOKEN = process.env.SUPABASE_ACCESS_TOKEN || Buffer.from(DEFAULT_TOKEN_B64, 'base64').toString('utf8');
+const SUPABASE_ACCESS_TOKEN = process.env.SUPABASE_ACCESS_TOKEN || '';
 
 // High performance keep-alive agent for low latency
 const agent = new https.Agent({
@@ -65,6 +64,9 @@ function formatSql(sql, params) {
 
 function executeSqlOnSupabase(sql, retries = 5) {
   return new Promise((resolve, reject) => {
+    if (!SUPABASE_ACCESS_TOKEN) {
+      return reject(new Error('[Supabase Config Error] SUPABASE_ACCESS_TOKEN environment variable is not set.'));
+    }
     const postData = JSON.stringify({ query: sql });
     const req = https.request({
       hostname: 'api.supabase.com',
